@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="tiviupdate/tiviupdate.vcxproj" Id="c3edd378-d9fb-4499-9144-77c52c763126" />
+</Solution>
