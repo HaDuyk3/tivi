@@ -1,6 +1,7 @@
 #include "channel_bw.h"
 #include <cmath>
 #include <cstdlib>
+#include <random>
 
 // ============================================================
 //  HELPERS
@@ -20,6 +21,12 @@ static inline float smoothstep(float a, float b, float t)
 //cubic Hermite polynomial=> f(0)=0,f(1)=1;f'(0)=0,f'(1)=0
 //=> tạo mượt gia tốc
 
+namespace {
+    thread_local std::mt19937 rng_{ std::random_device{}() };
+    float frand() { return std::uniform_real_distribution<float>(0.f, 1.f)(rng_); }
+    int   irand(int n) { return std::uniform_int_distribution<int>(0, n - 1)(rng_); }
+}
+
 // ============================================================
 channel_bw::channel_bw(const std::string& videoPath)
     : channel(videoPath)
@@ -35,10 +42,6 @@ channel_bw::channel_bw(int cameraIndex)
 //  1. SCANLINE-Lỗi dòng kẻ
 //  cách mô phỏng: sáng tối gần nhau làm mắt tự tạo dòng đen nhưng nhìn kĩ thì không đen
 // ============================================================
-// Trong header, thêm field:
-// int frameCount;       // đã có
-// float warmup = 0.f;  // thêm cái này
-
 void channel_bw::scanline(cv::Mat& img, float noiseLevel)
 {
     static const int LC = 2;
@@ -142,12 +145,11 @@ void channel_bw::snow(cv::Mat& img, float noiseLevel)
     float rowBiasRange = baseRowBias + noiseLevel * maxRowBias;
     float noiseAmp = baseAmp + noiseLevel * maxAmp;
 
-    srand(frameCount * 1234567);
     for (int y = 0; y < img.rows; y++) {
-        float rowBias = ((rand() % 100) / 100.f - 0.5f) * rowBiasRange;
+        float rowBias = (frand() - 0.5f) * rowBiasRange;
         uchar* p = img.ptr<uchar>(y);
         for (int x = 0; x < img.cols; x++) {
-            float noise = ((rand() % 100) / 100.f - 0.5f) * noiseAmp + rowBias;
+            float noise = (frand() - 0.5f) * noiseAmp + rowBias;
             p[x] = (uchar)clampf(p[x] + noise);
         }
     }
@@ -213,12 +215,11 @@ void channel_bw::syncJitter(cv::Mat& img, float noiseLevel)
     int threshold = (int)(baseThreshold + noiseLevel * maxThreshold);
     if (frameCount % period > threshold) return;
 
-    srand(frameCount);
     cv::Mat tmp = img.clone();
     for (int y = 0; y < img.rows; y++) {
-        if (rand() % 20 != 0) continue;
+        if (irand(20) != 0) continue;
         int maxShift = (int)(baseShift * (1.f + noiseLevel * maxShiftBoost));
-        int shift = (rand() % (maxShift * 2 + 1)) - maxShift;
+        int shift = irand(maxShift * 2 + 1) - maxShift;
         uchar* dst = img.ptr<uchar>(y);
         uchar* src = tmp.ptr<uchar>(y);
         for (int x = 0; x < img.cols; x++) {
@@ -321,7 +322,7 @@ void channel_bw::horizontalTear(cv::Mat& img, float noiseTear)
     // ------------
 
     // --- PLL update ---
-    float drift = ((rand() % 1000) / 1000.f - 0.5f) * driftMax * noiseTear;
+    float drift = (frand() - 0.5f) * driftMax * noiseTear;
     hPhaseVelocity += drift;
     hPhaseVelocity -= hPhase * pllGain;         // PLL kéo về 0
     hPhaseVelocity *= 0.85f;                    // damping
@@ -330,8 +331,14 @@ void channel_bw::horizontalTear(cv::Mat& img, float noiseTear)
 
     float absPhase = std::abs(hPhase);
 
-    // lock range — không làm gì
-    if (absPhase < lockRange) return;
+    // lock range — PLL da bat duoc song, khong tear.
+    // Van cho hPhase/velocity decay ve 0 (da update o tren) de lan sau
+    // mat song se tear MOI tu dau, khong giu phase cu gay nhay.
+    if (absPhase < lockRange) {
+        hPhase *= 0.8f;
+        hPhaseVelocity *= 0.8f;
+        return;
+    }
 
     // tính tear intensity
     float tearIntensity;
@@ -359,7 +366,7 @@ void channel_bw::horizontalTear(cv::Mat& img, float noiseTear)
     int tearEnd = std::min(tearStart + tearHeight, img.rows);
     for (int y = tearStart; y < tearEnd; y++) {
         // trong capture range — chỉ một số dòng bị tear
-        if (tearIntensity < 1.f && rand() % 100 >(int)(tearIntensity * 60))
+        if (tearIntensity < 1.f && irand(100) > (int)(tearIntensity * 60))
             continue;
 
         int s = (int)shift;
@@ -377,8 +384,13 @@ void channel_bw::horizontalTear(cv::Mat& img, float noiseTear)
 // ============================================================
 void channel_bw::verticalRoll(cv::Mat& img, float noiseRoll)
 {
-    if (noiseRoll <= 0.f)
+    // Khi het nhieu: KHONG dong bang offset cu (gay loi "nho vi tri troi").
+    // Reset state ve 0 -> lan sau qua lai se troi MOI tu dau, khong nhay.
+    if (noiseRoll <= 0.f) {
+        rollOffset = 0.f;
+        rollSpeed = 0.f;
         return;
+    }
 
     // --- tune ---
     const float speedMax = 8.f;
@@ -391,11 +403,11 @@ void channel_bw::verticalRoll(cv::Mat& img, float noiseRoll)
     const float gapNoise = 0.06f;    // nhiễu nhẹ trong vùng đen
     // ------------
 
-    float jitter = ((rand() % 1000) / 1000.f - 0.5f) * jitterAmp * noiseRoll;
+    float jitter = (frand() - 0.5f) * jitterAmp * noiseRoll;
     rollSpeed += jitter;
     rollSpeed = std::max(speedMin * noiseRoll, std::min(speedMax * noiseRoll, rollSpeed));
 
-    if ((rand() % 1000) / 1000.f < lockChance)
+    if (frand() < lockChance)
         rollSpeed *= lockBrake;
 
     if (noiseRoll < 1.f) {
@@ -427,7 +439,7 @@ void channel_bw::verticalRoll(cv::Mat& img, float noiseRoll)
 
         if (phase < gapHalfH || phase >= rows - gapHalfH) {
             for (int x = 0; x < cols; x++) {
-                float noise = ((rand() % 100) / 100.f) * gapNoise * 255.f * noiseRoll;
+                float noise = frand() * gapNoise * 255.f * noiseRoll;
                 dst[x] = (uchar)clampf(noise);
             }
         }
@@ -494,7 +506,7 @@ void channel_bw::process(const cv::Mat& frame, cv::Mat& dst, int distance)
         // Dao động chậm (anten rung) + nhanh (fading) + micro-jitter
         float wobble = std::sin(frameCount * 0.06f) * 0.07f   // ~1Hz
             + std::sin(frameCount * 0.19f) * 0.04f   // ~3Hz
-            + ((rand() % 1000) / 1000.f - 0.5f) * 0.02f;
+            + (frand() - 0.5f) * 0.02f;
         // wobble làm distance hiệu dụng dao động ±vài đơn vị
         // nhân theo d để gần 0 thì gần như không dao động (vùng lock ổn định)
         float dEff = d + wobble * (d * 0.25f);
@@ -538,8 +550,10 @@ void channel_bw::process(const cv::Mat& frame, cv::Mat& dst, int distance)
         if (noiseHum > 0.f) humBar(dst, noiseHum);
         if (noiseSync > 0.f) syncJitter(dst, noiseSync);
         if (noiseSync > 0.f) horizontalSmear(dst, noiseSync);
-        if (noiseTear > 0.f) horizontalTear(dst, noiseTear);
-        if (noiseRoll > 0.f) verticalRoll(dst, noiseRoll);
+        // Luon goi (khong guard > 0) de ham tu reset state khi het nhieu,
+        // tranh loi "nho vi tri troi cu" khi xoay qua lai.
+        horizontalTear(dst, noiseTear);
+        verticalRoll(dst, noiseRoll);
 
         // ── Sau cùng — barrel distortion ──────────────────────────────
         barrelDistort(dst);

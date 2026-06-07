@@ -18,7 +18,7 @@ public:
 private:
     HANDLE      hSerial = INVALID_HANDLE_VALUE;
     std::thread readThread;
-    bool        running = false;
+    std::atomic<bool> running{ false };
 
     void ReadLoop();
 };

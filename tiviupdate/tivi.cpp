@@ -87,6 +87,9 @@ int tivi::getSlot(const std::string& packet) {
     size_t pos = packet.find("\"counts\":");
     if (pos == std::string::npos) return 600;
     pos += 9;
-    int x = std::stoi(packet.substr(pos));
-    return ((x % 1200) + 1200) % 1200;
+    try {
+        int x = std::stoi(packet.substr(pos));
+        return ((x % 1200) + 1200) % 1200;
+    }
+    catch (...) { return 600; }
 }

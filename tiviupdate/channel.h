@@ -1,7 +1,6 @@
 #pragma once
 #include <string>
 #include <atomic>
-#include "Config.h"
 #include <opencv2/opencv.hpp>
 
 class channel {
@@ -12,13 +11,14 @@ public:
 
     // chạy vòng lặp chính — block cho đến khi nhấn 'q'
     // currentChannel: 1=BW, 2=PAL, 3=... — đổi kênh realtime
-    void run(const std::atomic<int>& atomicSlot,
-        const std::atomic<int>& currentChannel);
+    void run(std::atomic<int>& atomicSlot,
+        std::atomic<int>& currentChannel);
 
 protected:
     // frame là BGR gốc — mỗi derived class tự xử lý
     virtual void        process(const cv::Mat& frame, cv::Mat& dst, int distance) = 0;
     virtual const char* label() const = 0;
+    virtual int         targetFps() const { return 25; }
 
     cv::Mat prevFrame;
     int     frameCount = 0;

@@ -1,4 +1,5 @@
 #include "channel.h"
+#include <chrono>
 
 const cv::Size channel::CRT_SIZE(640, 480);
 
@@ -12,8 +13,7 @@ channel::channel(int cameraIndex)
 {
 }
 
-void channel::run(const std::atomic<int>& atomicSlot,
-    const std::atomic<int>& currentChannel)
+void channel::run(std::atomic<int>& atomicSlot, std::atomic<int>& currentChannel)
 {
     if (useCamera_)
         cap_.open(cameraIndex_);
@@ -33,7 +33,13 @@ void channel::run(const std::atomic<int>& atomicSlot,
 
     cv::Mat frame, result;
 
+    const int fps = targetFps();
+    using clock_t = std::chrono::steady_clock;
+    const auto frameDur = std::chrono::milliseconds(fps > 0 ? 1000 / fps : 0);
+
     while (true) {
+        auto t0 = clock_t::now();
+
         cap_ >> frame;
 
         if (frame.empty()) {
@@ -44,9 +50,8 @@ void channel::run(const std::atomic<int>& atomicSlot,
         }
 
         cv::resize(frame, frame, CRT_SIZE);
-        // BGR gốc — process() tự quyết dùng gray hay color
 
-        int slot = atomicSlot.load();
+        int slot     = atomicSlot.load();
         int distance = abs(600 - slot);
 
         process(frame, result, distance);
@@ -58,14 +63,25 @@ void channel::run(const std::atomic<int>& atomicSlot,
 
         cv::imshow("CRT", result);
 
-        int key = cv::waitKey(1) & 0xFF;
-        if (key == 'q') {
-            const_cast<std::atomic<int>&>(currentChannel).store(0);
-            break;
+        // Tính thời gian còn lại để đạt đúng targetFps; fps==0 → waitKey(1) full speed
+        int waitMs = 1;
+        if (fps > 0) {
+            auto elapsed = clock_t::now() - t0;
+            int  rem     = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+                               frameDur - elapsed).count();
+            waitMs = std::max(1, rem);
         }
-        if (key == '1') { const_cast<std::atomic<int>&>(currentChannel).store(1); break; }
-        if (key == '2') { const_cast<std::atomic<int>&>(currentChannel).store(2); break; }
-        //if (key == '3') { const_cast<std::atomic<int>&>(currentChannel).store(3); break; }
+
+        int key = cv::waitKey(waitMs) & 0xFF;
+        if (key == 'q') { currentChannel.store(0); break; }
+        if (key == '1') { currentChannel.store(1); break; }
+        if (key == '2') { currentChannel.store(2); break; }
+        if (key == '3') { currentChannel.store(3); break; }
+
+        if (key == 'a')
+            atomicSlot.store(((atomicSlot.load() - 15) % 1200 + 1200) % 1200);
+        if (key == 'd')
+            atomicSlot.store(((atomicSlot.load() + 15) % 1200 + 1200) % 1200);
 
         frameCount++;
     }
